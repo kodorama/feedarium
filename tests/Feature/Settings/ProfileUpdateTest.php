@@ -1,12 +1,27 @@
 <?php
 
 use App\Models\User;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 
-uses(\Illuminate\Foundation\Testing\RefreshDatabase::class);
+uses(RefreshDatabase::class);
 
 test('profile page is displayed', function () {
     $user = User::factory()->create();
     $this->actingAs($user)->get('/settings/profile')->assertOk();
+});
+
+test('administrator password can be changed while account management remains disabled', function () {
+    $user = User::factory()->create(['is_admin' => true]);
+
+    $this->actingAs($user)->get('/settings/password')->assertOk();
+    $this->actingAs($user)->put('/settings/password', [
+        'current_password' => 'password',
+        'password' => 'new-password-123',
+        'password_confirmation' => 'new-password-123',
+    ])->assertSessionHasNoErrors();
+
+    expect(Hash::check('new-password-123', $user->fresh()->password))->toBeTrue();
 });
 
 test('profile information can be updated', function () {

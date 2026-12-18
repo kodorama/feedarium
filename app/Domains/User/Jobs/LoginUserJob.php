@@ -16,7 +16,7 @@ class LoginUserJob
 
     public function handle(): ?string
     {
-        if (! auth()->attempt($this->credentials)) {
+        if (! auth()->attempt($this->credentials + ['is_admin' => true])) {
             return null;
         }
         /** @var User $user */

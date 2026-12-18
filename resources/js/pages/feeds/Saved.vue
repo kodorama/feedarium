@@ -1,15 +1,19 @@
 <script setup lang="ts">
+import ReturnToTop from '@/components/ReturnToTop.vue';
+import { formatPublicationTimestamp } from '@/composables/articlePublicationDate';
 import { stripHtml, useArticleContent } from '@/composables/useArticleContent';
 import { useFullBody } from '@/composables/useFullBody';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { type BreadcrumbItem } from '@/types';
-import { Head } from '@inertiajs/vue3';
+import { Head, usePage } from '@inertiajs/vue3';
 import axios from 'axios';
 import { AlignJustify, BookOpen, Bookmark, BookmarkCheck, Code2, ExternalLink, FileText, LayoutGrid, LayoutList, Loader2, Rss, X } from 'lucide-vue-next';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 const { t } = useI18n();
+const page = usePage();
+const displayTimezone = page.props.timezone ?? 'UTC';
 
 const { rawMode, getArticleContent, hasContent } = useArticleContent();
 const { fetchFullBody, getCachedBody } = useFullBody();
@@ -74,8 +78,7 @@ async function toggleFullBody(): Promise<void> {
 }
 
 function formatDate(dateStr: string | null): string {
-    if (!dateStr) return '';
-    return new Date(dateStr).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+    return formatPublicationTimestamp(dateStr, { locale: page.props.locale, timeZone: displayTimezone, missingLabel: t('news.unknown_date') });
 }
 
 async function fetchSaved(reset = true): Promise<void> {
@@ -286,7 +289,7 @@ onUnmounted(() => {
                                     }}</span>
                                 </span>
                                 <div class="flex items-center gap-2">
-                                    <span v-if="article.published_at">{{ formatDate(article.published_at) }}</span>
+                                    <span>{{ formatDate(article.published_at) }}</span>
                                     <a
                                         :href="article.link"
                                         target="_blank"
@@ -389,7 +392,7 @@ onUnmounted(() => {
                                         <Rss v-else class="h-3 w-3" />
                                         {{ readerArticle.feed.name }}
                                     </span>
-                                    <span v-if="readerArticle.published_at">{{ formatDate(readerArticle.published_at) }}</span>
+                                    <span>{{ formatDate(readerArticle.published_at) }}</span>
                                     <span v-if="readerArticle.author">{{ readerArticle.author }}</span>
                                 </div>
                             </div>
@@ -512,5 +515,6 @@ onUnmounted(() => {
                 </div>
             </div>
         </Teleport>
+        <ReturnToTop />
     </AppLayout>
 </template>

@@ -1,5 +1,5 @@
-# PHP 8.5.12 (Alpine) Dockerfile for Laravel
-FROM php:8.5.12-fpm-alpine
+# PHP 8.5.14 (Alpine) Dockerfile for Laravel
+FROM php:8.5.14-fpm-alpine
 
 # Install system dependencies
 RUN apk add --no-cache \
@@ -31,10 +31,10 @@ RUN apk add --no-cache \
     && docker-php-ext-install -j$(nproc) gd intl pdo pdo_mysql pdo_pgsql pdo_sqlite zip bcmath xml gmp
 
 # Fail the build if the official image tag does not contain the patched runtime.
-RUN php -r 'if (PHP_VERSION_ID < 80512) { fwrite(STDERR, "PHP 8.5.12 or newer is required.\n"); exit(1); }'
+RUN php -r 'if (PHP_VERSION_ID < 80514) { fwrite(STDERR, "PHP 8.5.14 or newer is required.\n"); exit(1); }'
 
 # Install Composer
-COPY --from=composer:2.7 /usr/bin/composer /usr/bin/composer
+COPY --from=composer:2.11.4 /usr/bin/composer /usr/bin/composer
 
 # Install Larastan and PHP CS Fixer globally
 RUN composer global require nunomaduro/larastan friendsofphp/php-cs-fixer --prefer-dist --no-interaction

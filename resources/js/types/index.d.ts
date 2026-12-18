@@ -31,6 +31,7 @@ export type AppPageProps<T extends Record<string, unknown> = Record<string, unkn
     ziggy: Config & { location: string };
     sidebarOpen: boolean;
     locale: string;
+    timezone: string;
     availableLocales: LocaleMeta[];
 };
 

@@ -5,11 +5,11 @@ namespace App\Domains\User\Controllers;
 use Throwable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Routing\Controller;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Http\RedirectResponse;
 use App\Domains\User\Jobs\CreateAdminUserJob;
 use Illuminate\Foundation\Bus\DispatchesJobs;
+use Illuminate\Validation\ValidationException;
 use App\Domains\User\Requests\RegisterAdminRequest;
 
 final class RegisterAdminController extends Controller
@@ -21,25 +21,23 @@ final class RegisterAdminController extends Controller
      */
     public function __invoke(RegisterAdminRequest $request): JsonResponse|RedirectResponse
     {
-        DB::beginTransaction();
         try {
             $user = $this->dispatchSync(new CreateAdminUserJob($request));
             Auth::login($user);
-            DB::commit();
 
             if ($request->expectsJson()) {
                 return response()->json(['user' => $user], 201);
             }
 
             return redirect()->route('dashboard');
-        } catch (\Throwable $e) {
-            DB::rollBack();
+        } catch (ValidationException $e) {
+            $message = $e->errors()['register'][0] ?? 'Administrator registration is unavailable.';
 
             if ($request->expectsJson()) {
-                return response()->json(['error' => $e->getMessage()], 422);
+                return response()->json(['error' => $message], 409);
             }
 
-            return redirect()->back()->withErrors(['register' => $e->getMessage()]);
+            return redirect()->back()->withErrors(['register' => $message]);
         }
     }
 }

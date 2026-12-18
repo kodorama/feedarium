@@ -23,6 +23,19 @@ describe('Search News', function () {
             ->and($response->json('data.0.title'))->toBe('Laravel is awesome');
     });
 
+    it('preserves the original publication instant in search results', function () {
+        $feed = Feed::factory()->create();
+        News::factory()->create([
+            'feed_id' => $feed->id,
+            'title' => 'Published article',
+            'published_at' => '2026-03-09T10:00:00+00:00',
+        ]);
+
+        $this->getJson('/api/news/search?q=Published')
+            ->assertOk()
+            ->assertJsonPath('data.0.published_at', '2026-03-09T10:00:00+00:00');
+    });
+
     it('returns empty results when no match', function () {
         $feed = Feed::factory()->create();
         News::factory()->create(['feed_id' => $feed->id, 'title' => 'Some article']);

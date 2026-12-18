@@ -14,7 +14,7 @@ RUN npm run build
 # Stage 2 – Production image
 # PHP-FPM + nginx + supervisord in one image for easy Portainer/CasaOS hosting
 
-FROM php:8.5.12-fpm-alpine AS production
+FROM php:8.5.14-fpm-alpine AS production
 
 # System packages and PHP extensions
 RUN apk add --no-cache \
@@ -58,10 +58,10 @@ gmp \
 && rm -rf /tmp/pear /var/cache/apk/*
 
 # Fail the build if the official image tag does not contain the patched runtime.
-RUN php -r 'if (PHP_VERSION_ID < 80512) { fwrite(STDERR, "PHP 8.5.12 or newer is required.\n"); exit(1); }'
+RUN php -r 'if (PHP_VERSION_ID < 80514) { fwrite(STDERR, "PHP 8.5.14 or newer is required.\n"); exit(1); }'
 
 # Composer
-COPY --from=composer:2.7 /usr/bin/composer /usr/bin/composer
+COPY --from=composer:2.11.4 /usr/bin/composer /usr/bin/composer
 
 WORKDIR /var/www/html
 

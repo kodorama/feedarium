@@ -57,6 +57,7 @@ class HandleInertiaRequests extends Middleware
             'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
             'appearance' => $request->cookie('appearance', 'system'),
             'locale' => LocaleDetector::resolve($request->user()?->locale ?? Setting::get('locale')),
+            'timezone' => $request->user()?->timezone ?: config('app.timezone', 'UTC'),
             'availableLocales' => LocaleDetector::availableWithMetadata()->values()->all(),
             'sidebarCategories' => $request->user()
                 ? Category::query()->orderBy('name')->get(['id', 'name'])

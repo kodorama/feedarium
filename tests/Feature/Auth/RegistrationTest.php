@@ -1,20 +1,18 @@
 <?php
 
-uses(\Illuminate\Foundation\Testing\RefreshDatabase::class);
+use Illuminate\Foundation\Testing\RefreshDatabase;
 
-test('registration screen can be rendered', function () {
-    $response = $this->get('/register');
-    $response->assertStatus(200);
-});
+uses(RefreshDatabase::class);
 
-test('new users can register', function () {
-    $response = $this->post('/register', [
+test('public ordinary account registration is disabled', function () {
+    $this->get('/register')->assertNotFound();
+
+    $this->post('/register', [
         'name' => 'Test User',
         'email' => 'test@example.com',
         'password' => 'password',
         'password_confirmation' => 'password',
-    ]);
+    ])->assertNotFound();
 
-    $this->assertAuthenticated();
-    $response->assertRedirect(route('dashboard', absolute: false));
+    $this->assertDatabaseCount('users', 0);
 });

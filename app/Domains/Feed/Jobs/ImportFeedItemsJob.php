@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Domains\Feed\Jobs;
 
 use App\Models\Feed;
@@ -7,6 +9,7 @@ use App\Models\News;
 use App\Models\Setting;
 use SimplePie\SimplePie;
 use Illuminate\Bus\Queueable;
+use Illuminate\Support\Carbon;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Queue\InteractsWithQueue;
 use App\Domains\News\Jobs\EnrichArticleJob;
@@ -105,9 +108,17 @@ final class ImportFeedItemsJob implements ShouldQueue
             }
 
             $publishedAt = null;
-            $dateRaw = $item->get_date('U');
-            if ($dateRaw) {
-                $publishedAt = \Illuminate\Support\Carbon::createFromTimestamp((int) $dateRaw);
+            $hasExplicitPublicationDate = $item->get_item_tags(SimplePie::NAMESPACE_ATOM_10, 'published')
+                || $item->get_item_tags(SimplePie::NAMESPACE_RSS_20, 'pubDate')
+                || $item->get_item_tags(SimplePie::NAMESPACE_DC_11, 'date')
+                || $item->get_item_tags(SimplePie::NAMESPACE_DC_10, 'date')
+                || $item->get_item_tags(SimplePie::NAMESPACE_ATOM_03, 'issued')
+                || $item->get_item_tags(SimplePie::NAMESPACE_ATOM_03, 'created');
+            if ($hasExplicitPublicationDate) {
+                $dateTimestamp = $item->get_date('U');
+                if (is_numeric($dateTimestamp)) {
+                    $publishedAt = Carbon::createFromTimestamp((int) $dateTimestamp);
+                }
             }
 
             $thumbnailUrl = $this->validImageUrl($item->get_thumbnail()['url'] ?? null);

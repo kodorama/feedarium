@@ -42,6 +42,41 @@ Do not introduce a different architectural style unless explicitly requested.
 
 ## Start here: agent decision tree
 
+### Authoritative execution environment
+
+The running Feedarium Compose project is the authoritative environment for
+application execution and verification. Run all PHP, Composer, Artisan, Pest,
+Node.js, npm, Vite, ESLint, Prettier and application-level verification inside
+the appropriate existing project container. Use `docker compose exec -T app
+<command>` for non-interactive commands. Do not use macOS runtimes/package
+managers for application execution, install alternative host runtimes, use
+`docker compose run`, or create temporary containers. Do not rebuild, pull,
+recreate, restart or stop services without explicit authorization. Host-side
+editing, Git operations and wiki maintenance are permitted. Inspect running
+services and container runtime versions first; report outdated/missing tools
+instead of falling back to the host. Before Pest, follow the effective
+configuration probe and test guard below.
+
+For coordinated implementation/review tasks, follow the parent
+`../.codex/WORKFLOW.md`. The coordinator consults `../feedarium-wiki/index.md`
+and relevant pages before planning. Luna reads relevant architectural
+decisions, feature documentation, known limitations and previous fixes, plus
+MemPalace context, before implementation. Sol independently consults the same
+relevant wiki and MemPalace context before review. Validate all such knowledge
+against current application source. After verification, update the existing
+wiki pages, evidence records, source-state and append-only maintenance log
+under `../feedarium-wiki/AGENTS.md`.
+
+An agent execution that returns without its assigned deliverables or a concrete
+technical blocker is incomplete; an interim progress message is not completion
+and does not consume the correction allowance. The coordinator may retry an
+incomplete Luna execution once, stating why and what remains. If that retry is
+also incomplete, the coordinator may implement directly only when the user has
+explicitly authorized the workflow fallback; this counts within the same
+implementation limits and must receive Sol's independent review. Otherwise
+report the blocker. Keep the hard limits of two completed implementation
+passes, two completed independent review passes, and one correction round.
+
 Use this quick routing before making changes.
 
 1. **What kind of task is this?**

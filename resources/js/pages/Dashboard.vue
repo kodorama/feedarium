@@ -1,14 +1,18 @@
 <script setup lang="ts">
+import ReturnToTop from '@/components/ReturnToTop.vue';
+import { formatPublicationTimestamp } from '@/composables/articlePublicationDate';
 import { useSavedArticles } from '@/composables/useSavedArticles';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { type BreadcrumbItem } from '@/types';
-import { Head, Link } from '@inertiajs/vue3';
+import { Head, Link, usePage } from '@inertiajs/vue3';
 import axios from 'axios';
 import { Bookmark, BookmarkCheck, ExternalLink, Rss } from 'lucide-vue-next';
 import { onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 const { t } = useI18n();
+const page = usePage();
+const displayTimezone = page.props.timezone ?? 'UTC';
 const { save, unsave, isSaving } = useSavedArticles();
 
 const breadcrumbs: BreadcrumbItem[] = [{ title: t('nav.dashboard'), href: '/dashboard' }];
@@ -30,6 +34,10 @@ interface Article {
     published_at: string | null;
     author: string | null;
     feed: Feed;
+}
+
+function formatPublicationDate(value: string | null): string {
+    return formatPublicationTimestamp(value, { locale: page.props.locale, timeZone: displayTimezone, missingLabel: t('news.unknown_date') });
 }
 
 const feeds = ref<Feed[]>([]);
@@ -114,6 +122,7 @@ async function toggleSave(article: Article) {
                                 <p v-if="article.description" class="line-clamp-2 text-xs text-muted-foreground">
                                     {{ article.description }}
                                 </p>
+                                <span class="text-xs text-muted-foreground">{{ formatPublicationDate(article.published_at) }}</span>
                                 <div class="mt-auto flex items-center justify-between gap-2">
                                     <span class="flex items-center gap-1 text-xs text-muted-foreground">
                                         <Rss class="h-3 w-3" />
@@ -172,5 +181,6 @@ async function toggleSave(article: Article) {
                 </div>
             </div>
         </div>
+        <ReturnToTop />
     </AppLayout>
 </template>

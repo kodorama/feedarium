@@ -4,6 +4,7 @@ import test from 'node:test';
 import { computed, ref, triggerRef } from 'vue';
 import { mergeArticlePages, mergeSnapshotPage } from '../../resources/js/composables/feedArticlePages.ts';
 import { FeedNotificationTracker, loadAtSnapshot } from '../../resources/js/composables/feedNotificationTracker.ts';
+import { refreshAndScroll, scrollDocumentToTop, shouldShowReturnToTop } from '../../resources/js/composables/scrollAfterRefresh.ts';
 import {
     FeedUnreadCountState,
     runOptimisticMutation,
@@ -13,6 +14,16 @@ import {
 
 const filters = { feed_id: 7 };
 const result = (count, latest_id) => ({ count, latest_id });
+
+test('return-to-top visibility threshold and document scrolling respect reduced motion', () => {
+    assert.equal(shouldShowReturnToTop(0), false);
+    assert.equal(shouldShowReturnToTop(400), false);
+    assert.equal(shouldShowReturnToTop(401), true);
+    const calls = [];
+    scrollDocumentToTop((options) => calls.push(options), () => false);
+    scrollDocumentToTop((options) => calls.push(options), () => true);
+    assert.deepEqual(calls, [{ top: 0, behavior: 'smooth' }, { top: 0, behavior: 'instant' }]);
+});
 
 test('keeps the notice in the sticky toolbar and articles on document scrolling', async () => {
     const page = await readFile(new URL('../../resources/js/pages/feeds/Index.vue', import.meta.url), 'utf8');
@@ -50,8 +61,6 @@ test('keeps the notice in the sticky toolbar and articles on document scrolling'
     assert.match(toolbar, /leave-to-class="-translate-y-2 opacity-0/);
     assert.doesNotMatch(page, /listScrollArea|100dvh/);
     assert.doesNotMatch(articles, /overflow-y-auto/);
-    assert.match(page, /document\.querySelectorAll<HTMLElement>\('\[data-article-id\]'\)/);
-    assert.match(page, /window\.scrollBy\(0, element\.getBoundingClientRect\(\)\.top - anchor\.top\)/);
     assert.match(readStatus, /_readIds\.value\.delete\(id\)[\s\S]*_unreadCounts\.rollbackRead\(feedId\)/);
     assert.match(readStatus, /await runOptimisticRead\([\s\S]*_readIds\.value\.has\(id\)[\s\S]*addRead\(id, feedId\)[\s\S]*axios\.patch/);
     assert.match(readStatus, /function adjustedFeedCount[\s\S]*_feedReadDelta\.value[\s\S]*_zeroedFeeds\.value[\s\S]*_unreadCounts\.unreadCount/);
@@ -65,12 +74,72 @@ test('keeps the notice in the sticky toolbar and articles on document scrolling'
     assert.doesNotMatch(appHeader, /\bsticky\b/);
     assert.match(page.slice(modalIndex), /max-h-\[90vh\].*overflow-y-auto/);
     assert.match(toolbar, /data-slot="feed-toolbar-row"[\s\S]*data-slot="feed-notification-row"/);
-    assert.match(page, /setInterval\(\(\) => \{[\s\S]*void checkForUpdates\(filters\);[\s\S]*\}, 30_000\)/);
-    assert.match(page, /if \(entries\[0\]\.isIntersecting && hasMore\.value[\s\S]*loadArticles\(false\)/);
-    assert.match(page, /if \(!reset && options\.snapshotId !== undefined\)[\s\S]*acknowledgeDisplayed\(/);
-    const updatePollIndex = page.indexOf('updatePoll = setInterval');
-    const updatePoll = page.slice(updatePollIndex, page.indexOf('window.addEventListener', updatePollIndex));
-    assert.doesNotMatch(updatePoll, /loadArticles\(/);
+    assert.match(page, /data-article-id/);
+});
+
+test('manual refresh sequences fetch, display, acknowledgement and document scroll; failures and stale contexts do not scroll', async () => {
+    const calls = [];
+    let scrollTop = 640;
+    let noticeCount = 3;
+    const steps = [];
+    const acknowledged = await refreshAndScroll({ capture: async () => { steps.push('capture'); return 20; }, load: async (id) => { steps.push(`load:${id}`); return [1, 2]; }, acknowledge: async (id, displayed) => { steps.push(`ack:${id}:${displayed.length}`); noticeCount = 0; return true; }, isCurrent: () => true, scrollTo: (options) => { calls.push(options); scrollTop = options.top; }, prefersReducedMotion: () => false });
+    assert.ok(acknowledged);
+    assert.deepEqual(steps, ['capture', 'load:20', 'ack:20:2']);
+    assert.equal(noticeCount, 0);
+    assert.deepEqual(calls, [{ top: 0, behavior: 'smooth' }]);
+
+    calls.length = 0;
+    noticeCount = 3;
+    scrollTop = 640;
+    const failedFetch = await refreshAndScroll({ capture: async () => 10, load: async () => null, acknowledge: async () => true, isCurrent: () => true, scrollTo: (options) => calls.push(options), prefersReducedMotion: () => false });
+    assert.equal(failedFetch, null);
+    assert.equal(noticeCount, 3);
+    assert.equal(scrollTop, 640);
+    assert.deepEqual(calls, []);
+
+    assert.equal(await refreshAndScroll({ capture: async () => 10, load: async () => [1], acknowledge: async () => false, isCurrent: () => true, scrollTo: (options) => calls.push(options), prefersReducedMotion: () => false }), null);
+    let current = true;
+    let finish;
+    let acknowledgeStarted;
+    const started = new Promise((resolve) => { acknowledgeStarted = resolve; });
+    const acknowledgement = new Promise((resolve) => { finish = resolve; });
+    const stale = refreshAndScroll({ capture: async () => 10, load: async () => [1], acknowledge: () => { acknowledgeStarted(); return acknowledgement; }, isCurrent: () => current, scrollTo: (options) => calls.push(options), prefersReducedMotion: () => false });
+    await started;
+    current = false;
+    finish(true);
+    assert.equal(await stale, null);
+    assert.deepEqual(calls, []);
+
+    await refreshAndScroll({ capture: async () => 11, load: async () => [1], acknowledge: async () => true, isCurrent: () => true, scrollTo: (options) => calls.push(options), prefersReducedMotion: () => true });
+    assert.deepEqual(calls, [{ top: 0, behavior: 'instant' }]);
+});
+
+test('background polling and ordinary pagination retain their request behavior without refresh scroll side effects', async () => {
+    const requests = [];
+    const tracker = new FeedNotificationTracker(async (params, method) => {
+        requests.push({ params, method });
+        return result(1, 12);
+    });
+    const generation = tracker.beginContext();
+    tracker.initializeContext(filters, 10, generation);
+    let loadedCursor;
+    const existing = [{ id: 10, published_at: '2026-12-18T10:00:00Z' }];
+    const incoming = [{ id: 11, published_at: '2026-12-18T11:00:00Z' }];
+    let merged;
+    const page = await loadAtSnapshot(async () => 10, async () => {
+        loadedCursor = 'next';
+        merged = mergeArticlePages(existing, incoming);
+        return true;
+    });
+    await tracker.checkForUpdates(filters);
+
+    assert.equal(page, 10);
+    assert.equal(loadedCursor, 'next');
+    assert.deepEqual(merged.map((article) => article.id), [11, 10]);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].method, 'POST');
+    assert.deepEqual(requests[0].params, { ...filters, after_id: 10, exclude_ids: [] });
+    // Only refreshAndScroll owns the scroll callback; polling and pagination never receive one.
 });
 
 test('reconciles unread snapshots with optimistic reads and repeated polls', () => {

@@ -1,49 +1,31 @@
 <?php
 
+use App\Models\User;
+
 describe('User CRUD', function () {
-    beforeEach(function () {
-        $admin = \App\Models\User::factory()->create(['is_admin' => true]);
+    it('keeps unsupported user API and page routes unreachable', function () {
+        $admin = User::factory()->create(['is_admin' => true]);
         $this->actingAs($admin);
+
+        $this->getJson('/api/users')->assertNotFound();
+        $this->postJson('/api/users', [])->assertNotFound();
+        $this->putJson('/api/users/1', [])->assertNotFound();
+        $this->deleteJson('/api/users/1')->assertNotFound();
+
+        $this->get('/users')->assertNotFound();
+        $this->get('/users/create')->assertNotFound();
+        $this->get('/users/1/edit')->assertNotFound();
     });
 
-    it('can create a user', function () {
-        $response = $this->postJson('/api/users', [
-            'name' => 'Test User',
-            'email' => 'testuser@example.com',
-            'password' => 'password123',
-        ]);
-        $response->assertSuccessful();
-        $this->assertDatabaseHas('users', [
-            'email' => 'testuser@example.com',
-        ]);
-    });
+    it('blocks retained ordinary accounts from administrator application routes without changing the account', function () {
+        $legacyUser = User::factory()->create(['is_admin' => false]);
+        $token = $legacyUser->createToken('legacy')->plainTextToken;
 
-    it('can list users', function () {
-        $user = \App\Models\User::factory()->create();
-        $response = $this->getJson('/api/users');
-        $response->assertSuccessful();
-        $response->assertJsonFragment(['email' => $user->email]);
-    });
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson('/api/feeds')->assertForbidden();
 
-    it('can update a user', function () {
-        $user = \App\Models\User::factory()->create();
-        $response = $this->putJson("/api/users/{$user->id}", [
-            'name' => 'Updated Name',
-            'email' => $user->email,
-        ]);
-        $response->assertSuccessful();
-        $this->assertDatabaseHas('users', [
-            'id' => $user->id,
-            'name' => 'Updated Name',
-        ]);
-    });
+        $this->actingAs($legacyUser)->get('/feeds')->assertForbidden();
 
-    it('can delete a user', function () {
-        $user = \App\Models\User::factory()->create();
-        $response = $this->deleteJson("/api/users/{$user->id}");
-        $response->assertNoContent();
-        $this->assertDatabaseMissing('users', [
-            'id' => $user->id,
-        ]);
+        $this->assertDatabaseHas('users', ['id' => $legacyUser->id, 'is_admin' => false]);
     });
 });

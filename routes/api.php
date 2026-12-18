@@ -1,11 +1,11 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
+use App\Http\Middleware\EnsureAdministrator;
 use App\Domains\User\Controllers\LoginController;
 use App\Domains\User\Controllers\LogoutController;
 use App\Domains\Feed\Controllers\ListFeedController;
 use App\Domains\News\Controllers\ListNewsController;
-use App\Domains\User\Controllers\ListUserController;
 use App\Domains\Feed\Controllers\CreateFeedController;
 use App\Domains\Feed\Controllers\DeleteFeedController;
 use App\Domains\Feed\Controllers\ExportOpmlController;
@@ -18,9 +18,6 @@ use App\Domains\News\Controllers\MarkAsReadController;
 use App\Domains\News\Controllers\ScoutFlushController;
 use App\Domains\News\Controllers\SearchNewsController;
 use App\Domains\News\Controllers\UpdateNewsController;
-use App\Domains\User\Controllers\CreateUserController;
-use App\Domains\User\Controllers\DeleteUserController;
-use App\Domains\User\Controllers\UpdateUserController;
 use App\Domains\Feed\Controllers\PreviewOpmlController;
 use App\Domains\Feed\Controllers\SearchFeedsController;
 use App\Domains\News\Controllers\SaveArticleController;
@@ -30,6 +27,7 @@ use App\Domains\Feed\Controllers\CustomizeFeedController;
 use App\Domains\News\Controllers\MarkAllAsReadController;
 use App\Domains\News\Controllers\UnsaveArticleController;
 use App\Domains\User\Controllers\RegisterAdminController;
+use App\Domains\Feed\Controllers\WebSubCallbackController;
 use App\Domains\Settings\Controllers\GetSettingsController;
 use App\Domains\Category\Controllers\ListCategoryController;
 use App\Domains\News\Controllers\ListSavedArticlesController;
@@ -41,12 +39,12 @@ use App\Domains\News\Controllers\GetNewsUpdateCountController;
 use App\Domains\Settings\Controllers\UpdateSettingsController;
 
 // WebSub (PubSubHubbub) callbacks — no auth, hub must reach these
-Route::match(['GET', 'POST'], '/websub/callback/{feedId}', \App\Domains\Feed\Controllers\WebSubCallbackController::class);
+Route::match(['GET', 'POST'], '/websub/callback/{feedId}', WebSubCallbackController::class);
 
 Route::post('/register-admin', RegisterAdminController::class);
 Route::post('/login', LoginController::class);
 
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', EnsureAdministrator::class])->group(function () {
     Route::post('/logout', LogoutController::class);
 
     // Feed Sources
@@ -83,12 +81,6 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Feed Search
     Route::get('/feeds/search', SearchFeedsController::class);
-
-    // Users
-    Route::get('/users', ListUserController::class);
-    Route::post('/users', CreateUserController::class);
-    Route::put('/users/{id}', UpdateUserController::class);
-    Route::delete('/users/{id}', DeleteUserController::class);
 
     // Scout index management (admin only)
     Route::post('/scout/import', ScoutImportController::class);

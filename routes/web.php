@@ -1,14 +1,16 @@
 <?php
 
 use App\Models\Feed;
-use App\Models\User;
 use Inertia\Inertia;
 use App\Models\Category;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+use App\Http\Middleware\EnsureAdministrator;
+use App\Domains\User\Support\InitialAdminRegistration;
+use App\Domains\User\Controllers\RegisterAdminController;
 
 Route::get('/', function () {
-    if (User::query()->count() === 0) {
+    if (InitialAdminRegistration::isAvailable()) {
         return Inertia::render('auth/RegisterAdmin');
     }
 
@@ -20,15 +22,17 @@ Route::get('/', function () {
 })->name('home');
 
 Route::get('register-admin', function () {
+    abort_unless(InitialAdminRegistration::isAvailable(), 404);
+
     return Inertia::render('auth/RegisterAdmin');
 })->name('register-admin');
-Route::post('register-admin', \App\Domains\User\Controllers\RegisterAdminController::class);
+Route::post('register-admin', RegisterAdminController::class);
 
 Route::get('dashboard', function () {
     return Inertia::render('Dashboard');
-})->middleware(['auth', 'verified'])->name('dashboard');
+})->middleware(['auth', 'verified', EnsureAdministrator::class])->name('dashboard');
 
-Route::middleware(['auth', 'verified'])->group(function () {
+Route::middleware(['auth', 'verified', EnsureAdministrator::class])->group(function () {
     // Saved articles
     Route::get('/saved', function () {
         return Inertia::render('feeds/Saved');
@@ -65,18 +69,6 @@ Route::middleware(['auth', 'verified'])->group(function () {
         return Inertia::render('Feed/Edit', ['feed' => $feed]);
     })->name('feeds.edit');
 
-    // User CRUD pages
-    Route::get('/users', function () {
-        return Inertia::render('User/Index');
-    })->name('users.index');
-    Route::get('/users/create', function () {
-        return Inertia::render('User/Create');
-    })->name('users.create');
-    Route::get('/users/{id}/edit', function ($id) {
-        $user = User::query()->findOrFail($id);
-
-        return Inertia::render('User/Edit', ['user' => $user]);
-    })->name('users.edit');
 });
 
 require __DIR__.'/settings.php';

@@ -23,6 +23,15 @@ Feedarium is an elegant, modern open-source RSS reader built with Laravel and Vu
 
 Admins can preview, import, and export subscriptions at **Settings → Import / Export**. Existing feeds and duplicate entries are identified before import; categories are preserved, with nested folders flattened into path names. This transfers subscriptions and categories only—it does not migrate article history, read state, favorites, or preferences. OPML interoperability is provided for compatible readers; proprietary vendor-specific formats are not supported.
 
+Feedarium currently supports one administrator account per installation. The
+first administrator is created during initial setup; later public account
+registration and user management are disabled. Multi-user management is a
+future roadmap item, not a supported deployment mode. Upgrades retain existing
+account records without changing them. Review all legacy accounts, especially
+additional administrator accounts, and revoke sessions/tokens for accounts
+that should no longer have access. Existing non-administrator accounts cannot
+log in or access protected application routes.
+
 ## Screenshots
 
 ![Screen Recording 2026-03-31 at 02 37 42](https://github.com/user-attachments/assets/6d488036-ef16-413e-85de-80f05ddbb293)
@@ -30,7 +39,7 @@ Admins can preview, import, and export subscriptions at **Settings → Import / 
 
 ## Requirements
 
-- PHP 8.5.12 or higher (security-patched baseline)
+- PHP >=8.5.14 <8.6 (security-patched supported baseline)
 - Composer
 - Node.js 22.23.4 or a later Node.js 22 release, with npm (the exact project baseline is in `.nvmrc`)
 - Docker & Docker Compose (for Docker installation)
@@ -252,7 +261,7 @@ volumes:
 
 ---
 
-### Option B — PostgreSQL (recommended for multi-user / heavier workloads)
+### Option B — PostgreSQL (recommended for larger workloads)
 
 ```yaml
 services:

@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use Illuminate\Support\Carbon;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -20,16 +22,16 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
  * @property string|null $favicon_url
  * @property string|null $etag
  * @property string|null $last_modified_header
- * @property \Illuminate\Support\Carbon|null $last_fetched_at
+ * @property Carbon|null $last_fetched_at
  * @property string|null $hub_url
  * @property bool $disable_full_article_scraping
  * @property bool $hide_image_in_detail
  * @property string|null $websub_secret
- * @property \Illuminate\Support\Carbon|null $websub_subscribed_at
- * @property \Illuminate\Support\Carbon|null $created_at
- * @property \Illuminate\Support\Carbon|null $updated_at
+ * @property Carbon|null $websub_subscribed_at
+ * @property Carbon|null $created_at
+ * @property Carbon|null $updated_at
  * @property-read Category|null $category
- * @property-read \Illuminate\Database\Eloquent\Collection<int, News> $news
+ * @property-read Collection<int, News> $news
  */
 final class Feed extends Model
 {
@@ -53,6 +55,11 @@ final class Feed extends Model
         'hide_image_in_detail',
         'websub_secret',
         'websub_subscribed_at',
+    ];
+
+    /** @var list<string> */
+    protected $hidden = [
+        'websub_secret',
     ];
 
     protected function casts(): array

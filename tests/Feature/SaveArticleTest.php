@@ -1,8 +1,11 @@
 <?php
 
+declare(strict_types=1);
+
 use App\Models\Feed;
 use App\Models\News;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 
 describe('Save Article', function () {
     beforeEach(function () {
@@ -31,7 +34,7 @@ describe('Save Article', function () {
         $this->postJson("/api/news/{$news->id}/save");
         $this->postJson("/api/news/{$news->id}/save");
 
-        expect(\Illuminate\Support\Facades\DB::table('saved_articles')
+        expect(DB::table('saved_articles')
             ->where('user_id', $user->id)
             ->where('news_id', $news->id)
             ->count()
@@ -62,7 +65,7 @@ describe('Save Article', function () {
         // Save one for me
         $this->postJson("/api/news/{$myNews->id}/save");
         // Save one directly for other user
-        \Illuminate\Support\Facades\DB::table('saved_articles')->insert([
+        DB::table('saved_articles')->insert([
             'user_id' => $otherUser->id,
             'news_id' => $theirNews->id,
             'created_at' => now(),
@@ -73,5 +76,15 @@ describe('Save Article', function () {
         $response->assertOk();
         expect($response->json('data'))->toHaveCount(1);
         expect($response->json('data.0.id'))->toBe($myNews->id);
+    });
+
+    it('preserves the source publication instant in article and saved API resources', function () {
+        $feed = Feed::factory()->create();
+        $published = '2026-03-09T10:00:00+00:00';
+        $article = News::factory()->create(['feed_id' => $feed->id, 'published_at' => $published]);
+        $this->postJson("/api/news/{$article->id}/save")->assertOk();
+
+        $this->getJson('/api/news')->assertOk()->assertJsonPath('data.0.published_at', $published);
+        $this->getJson('/api/news/saved')->assertOk()->assertJsonPath('data.0.published_at', $published);
     });
 });

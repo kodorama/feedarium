@@ -6,7 +6,7 @@
     "keywords": ["laravel", "framework"],
     "license": "MIT",
     "require": {
-        "php": "^8.2",
+        "php": ">=8.5.14 <8.6",
         "ext-curl": "*",
         "filament/filament": "^v5.3.2",
         "http-interop/http-factory-guzzle": "^1.2",

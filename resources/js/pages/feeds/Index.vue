@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import ReturnToTop from '@/components/ReturnToTop.vue';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { TitleTooltip } from '@/components/ui/tooltip';
+import { formatPublicationGroupLabel, formatPublicationTimestamp, publicationDayKey } from '@/composables/articlePublicationDate';
 import { mergeArticlePages, mergeSnapshotPage } from '@/composables/feedArticlePages';
 import { loadAtSnapshot } from '@/composables/feedNotificationTracker';
+import { refreshAndScroll } from '@/composables/scrollAfterRefresh';
 import { stripHtml, useArticleContent } from '@/composables/useArticleContent';
 import { type FeedUpdateFilters, useFeedNotifications } from '@/composables/useFeedNotifications';
 import { useFullBody } from '@/composables/useFullBody';
@@ -41,6 +44,7 @@ import { useI18n } from 'vue-i18n';
 
 const { t } = useI18n();
 const page = usePage();
+const displayTimezone = page.props.timezone ?? 'UTC';
 const { save, unsave, isSaving } = useSavedArticles();
 const { newArticleCount, checkForUpdates, captureSnapshot, acknowledgeDisplayed, beginContext, initializeContext } = useFeedNotifications();
 const { readIds, markAllSignal, markAsRead, markAllAsRead, addReads, populateFromArticles } = useReadStatus();
@@ -177,19 +181,24 @@ const pageTitle = computed<string>(() => {
 // ---------------------------------------------------------------------------
 
 function formatDate(dateStr: string | null): string {
-    if (!dateStr) return '';
-    return new Date(dateStr).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+    return formatPublicationTimestamp(dateStr, { locale: page.props.locale, timeZone: displayTimezone, missingLabel: t('news.unknown_date') });
 }
 
-function groupLabel(dateStr: string | null): string {
-    if (!dateStr) return t('news.unknown_date');
-    const d = new Date(dateStr);
-    const today = new Date();
-    const yesterday = new Date(today);
-    yesterday.setDate(today.getDate() - 1);
-    if (d.toDateString() === today.toDateString()) return t('news.today');
-    if (d.toDateString() === yesterday.toDateString()) return t('news.yesterday');
-    return d.toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+function groupLabel(dayKey: string): string {
+    const todayParts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: displayTimezone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    }).formatToParts(new Date());
+    const today = Object.fromEntries(todayParts.map(({ type, value }) => [type, value]));
+    const previousDate = new Date(Date.UTC(Number(today.year), Number(today.month) - 1, Number(today.day) - 1));
+    const previous = `${previousDate.getUTCFullYear()}-${String(previousDate.getUTCMonth() + 1).padStart(2, '0')}-${String(previousDate.getUTCDate()).padStart(2, '0')}`;
+    return formatPublicationGroupLabel(dayKey, publicationDayKey(new Date().toISOString(), displayTimezone) ?? '', previous, page.props.locale, {
+        today: t('news.today'),
+        yesterday: t('news.yesterday'),
+        unknown: t('news.unknown_date'),
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -198,13 +207,13 @@ function groupLabel(dateStr: string | null): string {
 const groupedArticles = computed(() => {
     const groups = new Map<string, Article[]>();
     for (const article of articles.value) {
-        const key = article.published_at ? new Date(article.published_at).toDateString() : '__unknown__';
+        const key = publicationDayKey(article.published_at, displayTimezone) ?? '__unknown__';
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key)!.push(article);
     }
     return Array.from(groups.entries()).map(([key, items]) => ({
         key,
-        label: groupLabel(items[0].published_at),
+        label: groupLabel(key),
         items,
     }));
 });
@@ -385,11 +394,24 @@ async function refresh(): Promise<void> {
     contextLoading.value = true;
     refreshing.value = true;
     const anchor = captureScrollAnchor();
-    const snapshotId = await loadAtSnapshot(
-        () => captureSnapshot(filters),
-        (id) => loadArticles(true, { filters, generation, snapshotId: id, preserveContent: true }),
-        () => generation === contextGeneration,
-    );
+    const refreshResult = await refreshAndScroll({
+        capture: () => captureSnapshot(filters),
+        load: async (snapshotId) => ((await loadArticles(true, { filters, generation, snapshotId, preserveContent: true })) ? snapshotId : null),
+        acknowledge: async (snapshotId) => {
+            await nextTick();
+            restoreScrollAnchor(anchor);
+            return acknowledgeDisplayed(
+                snapshotId,
+                filters,
+                articles.value.map((article) => article.id),
+                generation,
+            );
+        },
+        isCurrent: () => generation === contextGeneration,
+        scrollTo: (options) => window.scrollTo(options),
+        prefersReducedMotion: () => window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    });
+    const snapshotId = refreshResult?.snapshotId ?? null;
     if (generation !== contextGeneration) return;
     if (snapshotId === null) {
         loading.value = false;
@@ -400,14 +422,6 @@ async function refresh(): Promise<void> {
     }
 
     if (generation === contextGeneration) {
-        await nextTick();
-        restoreScrollAnchor(anchor);
-        await acknowledgeDisplayed(
-            snapshotId,
-            filters,
-            articles.value.map((article) => article.id),
-            generation,
-        );
         refreshing.value = false;
     }
     if (generation === contextGeneration) contextLoading.value = false;
@@ -765,7 +779,7 @@ watch(loadMoreBtn, (btn) => {
                                             article.feed?.name
                                         }}</span>
                                     </span>
-                                    <span v-if="article.published_at" class="shrink-0">{{ formatDate(article.published_at) }}</span>
+                                    <span class="shrink-0">{{ formatDate(article.published_at) }}</span>
                                 </div>
                                 <div class="flex shrink-0 items-center gap-2">
                                     <TitleTooltip :title="t('general.read_more')">
@@ -919,7 +933,7 @@ watch(loadMoreBtn, (btn) => {
                                                 article.feed?.name
                                             }}</span>
                                         </span>
-                                        <span v-if="article.published_at" class="shrink-0">{{ formatDate(article.published_at) }}</span>
+                                        <span class="shrink-0">{{ formatDate(article.published_at) }}</span>
                                     </div>
                                     <div class="flex shrink-0 items-center gap-2">
                                         <TitleTooltip :title="t('general.read_more')">
@@ -1089,7 +1103,7 @@ watch(loadMoreBtn, (btn) => {
                                         <Rss v-else class="h-3 w-3" />
                                         {{ readerArticle.feed?.name }}
                                     </span>
-                                    <span v-if="readerArticle.published_at">{{ formatDate(readerArticle.published_at) }}</span>
+                                    <span>{{ formatDate(readerArticle.published_at) }}</span>
                                     <span v-if="readerArticle.author">{{ t('news.by') }} {{ readerArticle.author }}</span>
                                 </div>
                             </div>
@@ -1223,5 +1237,6 @@ watch(loadMoreBtn, (btn) => {
                 </div>
             </div>
         </Teleport>
+        <ReturnToTop />
     </AppLayout>
 </template>

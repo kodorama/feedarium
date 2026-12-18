@@ -97,6 +97,7 @@
         "today": "Today",
         "yesterday": "Yesterday",
         "unknown_date": "Unknown date",
+        "new_badge": "NEW",
         "new_available": "{count} new articles are available. Refresh to see them.",
         "no_preview": "No preview available.",
         "searching": "Searching…",

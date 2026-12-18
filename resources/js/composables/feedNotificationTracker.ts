@@ -33,6 +33,9 @@ export class FeedNotificationTracker {
     private revision = 0;
     private checking = false;
     private inFlightRequest: Promise<FeedUpdateResponse> | null = null;
+    private inFlightKind: 'poll' | 'acknowledgement' | null = null;
+    private markAllReconciliation: Promise<void> | null = null;
+    private markAllRevision = 0;
     private initialized = false;
     private count = 0;
     private readonly request: FeedUpdateRequest;
@@ -82,8 +85,8 @@ export class FeedNotificationTracker {
         }
     }
 
-    async checkForUpdates(filters: FeedUpdateFilters): Promise<void> {
-        if (this.checking || !this.initialized || this.activeFilters !== JSON.stringify(filters) || this.acknowledgedId === null) return;
+    async checkForUpdates(filters: FeedUpdateFilters): Promise<boolean> {
+        if (this.checking || !this.initialized || this.activeFilters !== JSON.stringify(filters) || this.acknowledgedId === null) return false;
 
         this.checking = true;
         const generation = this.generation;
@@ -100,20 +103,78 @@ export class FeedNotificationTracker {
                 'POST',
             );
             this.inFlightRequest = request;
+            this.inFlightKind = 'poll';
             const response = await request;
             // Poll responses always report the global latest article ID. Keep
             // that monotonic high-water knowledge even when their count is
             // stale, so a refresh can recount rows beyond its list snapshot.
             this.importedId = Math.max(this.importedId ?? 0, response.latest_id);
-            if (generation !== this.generation || revision !== this.revision) return;
+            if (generation !== this.generation || revision !== this.revision) return false;
 
             this.count = response.count;
-            if (this.count === 0) this.acknowledgeThrough(response.latest_id);
+            // In unread-only mode, read mutations can make existing arrivals
+            // disappear from this filtered count. That is not a display ack.
+            if (this.count === 0 && filters.unread_only !== 1) this.acknowledgeThrough(response.latest_id);
+            return true;
         } catch {
             // Keep the previous imported watermark and count; a later poll retries.
+            return false;
         } finally {
             this.checking = false;
             this.inFlightRequest = null;
+            this.inFlightKind = null;
+        }
+    }
+
+    /** A successful manual refresh acknowledges every imported ID through its captured snapshot. */
+    async acknowledgeSnapshot(snapshotId: number, filters: FeedUpdateFilters, generation: number): Promise<boolean> {
+        if (
+            generation !== this.generation ||
+            !this.initialized ||
+            this.activeFilters !== JSON.stringify(filters) ||
+            this.acknowledgedId === null ||
+            snapshotId < this.acknowledgedId
+        )
+            return false;
+
+        this.revision++;
+        while (this.checking) {
+            const request = this.inFlightRequest;
+            if (request === null) return false;
+            try {
+                await request;
+            } catch {
+                // A failed poll must not block a fresh snapshot acknowledgement.
+            }
+            if (generation !== this.generation) return false;
+        }
+
+        this.checking = true;
+        const revision = this.revision;
+        try {
+            // Count only imports newer than the successful list boundary. Rows
+            // within the snapshot are acknowledged even when publication-time
+            // sorting leaves them on later pages.
+            const request = this.request({ ...filters, after_id: snapshotId, exclude_ids: [] }, 'POST');
+            this.inFlightRequest = request;
+            this.inFlightKind = 'acknowledgement';
+            const response = await request;
+            if (generation !== this.generation || revision !== this.revision) return false;
+
+            this.importedId = Math.max(this.importedId ?? 0, response.latest_id, snapshotId);
+            this.acknowledgedId = Math.max(this.acknowledgedId, snapshotId);
+            this.displayedIds = new Set([...this.displayedIds].filter((id) => id > snapshotId));
+            this.count = response.count;
+            this.revision++;
+
+            return true;
+        } catch {
+            // Preserve the previous watermark/count so Refresh can safely retry.
+            return false;
+        } finally {
+            this.checking = false;
+            this.inFlightRequest = null;
+            this.inFlightKind = null;
         }
     }
 
@@ -160,6 +221,7 @@ export class FeedNotificationTracker {
                 'POST',
             );
             this.inFlightRequest = request;
+            this.inFlightKind = 'acknowledgement';
             const response = await request;
             if (generation !== this.generation || revision !== this.revision) return false;
 
@@ -175,6 +237,7 @@ export class FeedNotificationTracker {
                     'POST',
                 );
                 this.inFlightRequest = remainingRequest;
+                this.inFlightKind = 'acknowledgement';
                 const remaining = await remainingRequest;
                 if (generation !== this.generation || revision !== this.revision) return false;
 
@@ -197,7 +260,48 @@ export class FeedNotificationTracker {
         } finally {
             this.checking = false;
             this.inFlightRequest = null;
+            this.inFlightKind = null;
         }
+    }
+
+    /** Recount after Mark All without changing the displayed-article watermark. */
+    async reconcileAfterMarkAll(filters: FeedUpdateFilters): Promise<void> {
+        this.markAllRevision++;
+        // Invalidate only an old poll. A refresh acknowledgement must complete
+        // its snapshot transaction, then this method performs a fresh recount.
+        if (this.inFlightKind === 'poll') this.revision++;
+        if (this.markAllReconciliation) return this.markAllReconciliation;
+        const generation = this.generation;
+        this.markAllReconciliation = (async () => {
+            let reconciledRevision = 0;
+            while (
+                generation === this.generation &&
+                this.initialized &&
+                this.activeFilters === JSON.stringify(filters) &&
+                reconciledRevision < this.markAllRevision
+            ) {
+                const requestedRevision = this.markAllRevision;
+                while (this.checking) {
+                    const request = this.inFlightRequest;
+                    if (request === null) break;
+                    try {
+                        await request;
+                    } catch {
+                        // Recount below from current server state.
+                    }
+                    if (generation !== this.generation) return;
+                }
+                if (generation !== this.generation || !this.initialized || this.activeFilters !== JSON.stringify(filters)) return;
+                const succeeded = await this.checkForUpdates(filters);
+                // A failed request is recoverable by the next scheduled poll;
+                // do not spin. If another mutation happened in flight, its
+                // newer revision still requires one authoritative recount.
+                if (succeeded || this.markAllRevision === requestedRevision) reconciledRevision = requestedRevision;
+            }
+        })().finally(() => {
+            this.markAllReconciliation = null;
+        });
+        return this.markAllReconciliation;
     }
 
     private acknowledgeThrough(id: number): void {

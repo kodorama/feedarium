@@ -925,6 +925,230 @@ test('routine polls recompute pending arrivals without adding the same articles 
     assert.equal(tracker.getState().acknowledgedId, 100);
 });
 
+test('bounded refresh keeps undisplayed page-two IDs pending; reload resets the in-memory baseline', async () => {
+    const { tracker, generation } = trackerWith((params) => {
+        const all = [101, 102, 103, 104].filter((id) => id > (params.after_id ?? 0) && id <= (params.through_id ?? 104));
+        const displayed = new Set(params.exclude_ids ?? []);
+        return result(all.filter((id) => !displayed.has(id)).length, params.through_id ?? 104);
+    });
+
+    // Publication-time sorting can put new IDs 102 and 103 on a later page.
+    const firstPage = [101, 104];
+    assert.equal(await tracker.acknowledgeDisplayed(104, filters, firstPage, generation), true);
+    assert.equal(tracker.getState().count, 2);
+    assert.equal(tracker.getState().acknowledgedId, 100);
+    assert.equal(await tracker.acknowledgeDisplayed(104, filters, firstPage, generation), true);
+    assert.equal(tracker.getState().count, 2);
+
+    // A full page reload initializes a new in-memory tracker at the current max ID.
+    const reloaded = new FeedNotificationTracker(async () => result(0, 104));
+    const nextGeneration = reloaded.beginContext();
+    reloaded.initializeContext(filters, 104, nextGeneration);
+    assert.equal(reloaded.getState().count, 0);
+    assert.equal(reloaded.getState().acknowledgedId, 104);
+});
+
+test('successful full display acknowledgement stays dismissed on unchanged polls, then reports later IDs', async () => {
+    let latest = 105;
+    const tracker = new FeedNotificationTracker(async (params) => {
+        const after = Number(params.after_id ?? 0);
+        const through = Number(params.through_id ?? latest);
+        const excluded = new Set(params.exclude_ids ?? []);
+        const count = Array.from({ length: Math.max(0, through - after) }, (_, i) => after + i + 1)
+            .filter((id) => id <= latest && !excluded.has(id)).length;
+        return result(count, Math.min(through, latest));
+    });
+    const generation = tracker.beginContext();
+    tracker.initializeContext(filters, 100, generation);
+
+    assert.equal(await tracker.acknowledgeDisplayed(105, filters, [101, 102, 103, 104, 105], generation), true);
+    assert.equal(tracker.getState().acknowledgedId, 105);
+    await tracker.checkForUpdates(filters);
+    await tracker.checkForUpdates(filters);
+    assert.equal(tracker.getState().count, 0);
+
+    latest = 106;
+    await tracker.checkForUpdates(filters);
+    assert.equal(tracker.getState().count, 1);
+    assert.equal(tracker.getState().acknowledgedId, 105);
+});
+
+test('mark-all reconciliation drops stale unread-only poll counts without advancing the display watermark', async () => {
+    const calls = [];
+    let resolveOldPoll;
+    let callNumber = 0;
+    const unreadFilters = { ...filters, unread_only: 1 };
+    const tracker = new FeedNotificationTracker(async (params) => {
+        calls.push(params);
+        callNumber++;
+        if (callNumber === 1) return result(5, 105);
+        if (callNumber === 2) return new Promise((resolve) => { resolveOldPoll = resolve; });
+        return result(params.after_id === 100 ? 0 : 0, 105);
+    });
+    const generation = tracker.beginContext();
+    tracker.initializeContext(unreadFilters, 100, generation);
+    await tracker.checkForUpdates(unreadFilters);
+    assert.equal(tracker.getState().count, 5);
+    const poll = tracker.checkForUpdates(unreadFilters);
+    const reconcile = tracker.reconcileAfterMarkAll(unreadFilters);
+    resolveOldPoll(result(5, 105)); // request began before Mark All changed is_read.
+    await Promise.all([poll, reconcile]);
+
+    assert.equal(calls.length, 3);
+    assert.deepEqual(calls[2], { ...unreadFilters, after_id: 100, exclude_ids: [] });
+    assert.deepEqual(tracker.getState(), { count: 0, importedId: 105, acknowledgedId: 100, displayedIds: [], initialized: true });
+});
+
+test('two scoped Mark All mutations during one unread-only recount discard the stale result and recount the latest state', async () => {
+    const calls = [];
+    const pending = [];
+    const unreadFilters = { unread_only: 1 };
+    const tracker = new FeedNotificationTracker(async (params) => {
+        calls.push(params);
+        if (calls.length === 1) return result(15, 115);
+        return new Promise((resolve) => pending.push(resolve));
+    });
+    const generation = tracker.beginContext();
+    tracker.initializeContext(unreadFilters, 100, generation);
+    await tracker.checkForUpdates(unreadFilters);
+
+    const firstMarkAll = tracker.reconcileAfterMarkAll(unreadFilters);
+    await new Promise((resolve) => setImmediate(resolve));
+    const secondMarkAll = tracker.reconcileAfterMarkAll(unreadFilters);
+    pending[0](result(10, 115)); // stale response after the second scoped mutation
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(calls.length, 3);
+    pending[1](result(4, 115)); // authoritative recount after both mutations
+    await Promise.all([firstMarkAll, secondMarkAll]);
+
+    assert.equal(tracker.getState().count, 4);
+    assert.equal(tracker.getState().acknowledgedId, 100);
+    assert.equal(calls.length, 3); // no polling/retry loop without a new mutation
+});
+
+test('manual Refresh acknowledges a captured snapshot beyond the 15 to 10 to 10 page-two remainder', async () => {
+    const calls = [];
+    const tracker = new FeedNotificationTracker(async (params) => {
+        calls.push(params);
+        if (params.after_id === 100) {
+            const displayed = new Set(params.exclude_ids ?? []);
+            return result([101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115].filter((id) => !displayed.has(id)).length, 115);
+        }
+        return result(0, 115);
+    });
+    const generation = tracker.beginContext();
+    tracker.initializeContext(filters, 100, generation);
+    await tracker.checkForUpdates(filters);
+    assert.equal(tracker.getState().count, 15);
+
+    // Publication sorting puts only five new IDs on the refreshed first page.
+    assert.equal(await tracker.acknowledgeDisplayed(115, filters, [111, 112, 113, 114, 115], generation), true);
+    assert.equal(tracker.getState().count, 10);
+    await tracker.checkForUpdates(filters);
+    assert.equal(tracker.getState().count, 10);
+    assert.equal(tracker.getState().acknowledgedId, 100);
+
+    // Successful refresh acknowledges every import through its captured ID,
+    // independent of which cursor page contains those articles.
+    assert.equal(await tracker.acknowledgeSnapshot(115, filters, generation), true);
+    assert.equal(calls.at(-1).after_id, 115);
+    assert.equal(tracker.getState().count, 0);
+    assert.equal(tracker.getState().acknowledgedId, 115);
+
+    // A repeated refresh with no imports is idempotent and remains dismissed.
+    assert.equal(await tracker.acknowledgeSnapshot(115, filters, generation), true);
+    assert.equal(tracker.getState().count, 0);
+    assert.equal(tracker.getState().acknowledgedId, 115);
+});
+
+test('refresh acknowledgement preserves arrivals newer than its captured boundary and retries after failure', async () => {
+    let fail = false;
+    let latest = 115;
+    const tracker = new FeedNotificationTracker(async (params) => {
+        if (params.after_id === 100) return result(15, latest);
+        if (fail) throw new Error('acknowledgement unavailable');
+        return result(Math.max(0, latest - Number(params.after_id)), latest);
+    });
+    const generation = tracker.beginContext();
+    tracker.initializeContext(filters, 100, generation);
+    await tracker.checkForUpdates(filters);
+    latest = 116; // arrives after Refresh captured snapshot 115, before acknowledgement
+    fail = true;
+    assert.equal(await tracker.acknowledgeSnapshot(115, filters, generation), false);
+    assert.equal(tracker.getState().acknowledgedId, 100);
+    assert.equal(tracker.getState().count, 15);
+
+    fail = false;
+    assert.equal(await tracker.acknowledgeSnapshot(115, filters, generation), true);
+    assert.equal(tracker.getState().acknowledgedId, 115);
+    assert.equal(tracker.getState().importedId, 116);
+    assert.equal(tracker.getState().count, 1);
+    await tracker.checkForUpdates(filters);
+    assert.equal(tracker.getState().count, 1);
+});
+
+test('mark-all reconciliation waits for an in-flight display acknowledgement and preserves refresh success', async () => {
+    const calls = [];
+    let resolveAck;
+    const tracker = new FeedNotificationTracker(async (params) => {
+        calls.push(params);
+        if (params.through_id === 105) return new Promise((resolve) => { resolveAck = resolve; });
+        return result(0, 105);
+    });
+    const unreadFilters = { ...filters, unread_only: 1 };
+    const generation = tracker.beginContext();
+    tracker.initializeContext(unreadFilters, 100, generation);
+    const ack = tracker.acknowledgeDisplayed(105, unreadFilters, [101, 102, 103, 104, 105], generation);
+    await new Promise((resolve) => setImmediate(resolve));
+    const reconcile = tracker.reconcileAfterMarkAll(unreadFilters);
+    resolveAck(result(0, 105));
+    assert.equal(await ack, true);
+    await reconcile;
+
+    assert.equal(calls.length, 2);
+    assert.equal(tracker.getState().acknowledgedId, 105);
+    assert.equal(tracker.getState().count, 0);
+});
+
+test('mark-all remains independent in regular mode and later articles still notify', async () => {
+    let latest = 105;
+    const tracker = new FeedNotificationTracker(async (params) => {
+        const after = Number(params.after_id ?? 0);
+        const excluded = new Set(params.exclude_ids ?? []);
+        const count = Array.from({ length: Math.max(0, latest - after) }, (_, index) => after + index + 1)
+            .filter((id) => !excluded.has(id)).length;
+        return result(count, latest);
+    });
+    const generation = tracker.beginContext();
+    tracker.initializeContext(filters, 100, generation);
+    await tracker.checkForUpdates(filters);
+    assert.equal(tracker.getState().count, 5);
+
+    // Successful Mark All reconciles the same ID-based count in non-unread-only mode.
+    await tracker.reconcileAfterMarkAll(filters);
+    assert.equal(tracker.getState().count, 5);
+    assert.equal(tracker.getState().acknowledgedId, 100);
+
+    await tracker.acknowledgeDisplayed(105, filters, [101, 102, 103, 104, 105], generation);
+    latest = 106;
+    await tracker.checkForUpdates(filters);
+    assert.equal(tracker.getState().count, 1);
+    assert.equal(tracker.getState().acknowledgedId, 105);
+});
+
+test('mark-all reconciliation respects current feed scope and does not erase unrelated notice counts', async () => {
+    const scoped = { feed_id: 7 };
+    const tracker = new FeedNotificationTracker(async (params) => result(params.feed_id === 7 ? 3 : 0, 104));
+    const generation = tracker.beginContext();
+    tracker.initializeContext(scoped, 100, generation);
+    await tracker.checkForUpdates(scoped);
+    assert.equal(tracker.getState().count, 3);
+    await tracker.reconcileAfterMarkAll(scoped); // e.g. mark-all was scoped to feed 8
+    assert.equal(tracker.getState().count, 3);
+    assert.equal(tracker.getState().acknowledgedId, 100);
+});
+
 test('failed snapshot stays uninitialized and a later snapshot can recover', async () => {
     let shouldFail = true;
     const snapshotTracker = new FeedNotificationTracker(async () => {

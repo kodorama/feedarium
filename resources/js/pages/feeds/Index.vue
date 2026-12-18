@@ -4,6 +4,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { TitleTooltip } from '@/components/ui/tooltip';
 import { formatPublicationGroupLabel, formatPublicationTimestamp, publicationDayKey } from '@/composables/articlePublicationDate';
 import { mergeArticlePages, mergeSnapshotPage } from '@/composables/feedArticlePages';
+import { ArticleHighlightSnapshotBoundary, createArticleHighlights } from '@/composables/useArticleHighlights';
 import { loadAtSnapshot } from '@/composables/feedNotificationTracker';
 import { refreshAndScroll } from '@/composables/scrollAfterRefresh';
 import { stripHtml, useArticleContent } from '@/composables/useArticleContent';
@@ -46,7 +47,7 @@ const { t } = useI18n();
 const page = usePage();
 const displayTimezone = page.props.timezone ?? 'UTC';
 const { save, unsave, isSaving } = useSavedArticles();
-const { newArticleCount, checkForUpdates, captureSnapshot, acknowledgeDisplayed, beginContext, initializeContext } = useFeedNotifications();
+const { newArticleCount, checkForUpdates, captureSnapshot, acknowledgeDisplayed, acknowledgeSnapshot, beginContext, initializeContext, reconcileAfterMarkAll } = useFeedNotifications();
 const { readIds, markAllSignal, markAsRead, markAllAsRead, addReads, populateFromArticles } = useReadStatus();
 const {
     searchQuery,
@@ -62,6 +63,8 @@ const {
 const { viewMode, gridColumns, gridClass } = useViewPreferences();
 const { rawMode, getArticleContent, hasContent } = useArticleContent();
 const { fetchFullBody, getCachedBody } = useFullBody();
+const articleHighlights = createArticleHighlights();
+const highlightSnapshotBoundary = new ArticleHighlightSnapshotBoundary();
 
 const isSearchMode = computed(() => searchQuery.value.length >= 2);
 
@@ -182,6 +185,10 @@ const pageTitle = computed<string>(() => {
 
 function formatDate(dateStr: string | null): string {
     return formatPublicationTimestamp(dateStr, { locale: page.props.locale, timeZone: displayTimezone, missingLabel: t('news.unknown_date') });
+}
+
+function articleHighlightPhase(id: number): string | null {
+    return articleHighlights.phase(id).value;
 }
 
 function groupLabel(dayKey: string): string {
@@ -319,6 +326,7 @@ async function loadCurrentContext(): Promise<void> {
     if (generation === contextGeneration) {
         await nextTick();
         initializeContext(filters, snapshotId, generation);
+        highlightSnapshotBoundary.initialize(snapshotId);
         loadedFilterSignature.value = JSON.stringify(filters);
     }
     if (generation === contextGeneration) contextLoading.value = false;
@@ -358,6 +366,7 @@ watch([searchQuery, selectedCategoryId, selectedFeedId], ([q, catId, feedId]) =>
 watch(markAllSignal, (sig) => {
     if (!sig) return;
     addReads(articles.value.map((a) => a.id));
+    void reconcileAfterMarkAll(updateFilters());
     if (showUnreadOnly.value) {
         loadArticles(true);
     }
@@ -390,6 +399,7 @@ async function markAllVisible(): Promise<void> {
 
 async function refresh(): Promise<void> {
     const filters = updateFilters();
+    const previousSnapshotId = highlightSnapshotBoundary.current();
     const generation = (contextGeneration = beginContext());
     contextLoading.value = true;
     refreshing.value = true;
@@ -400,12 +410,7 @@ async function refresh(): Promise<void> {
         acknowledge: async (snapshotId) => {
             await nextTick();
             restoreScrollAnchor(anchor);
-            return acknowledgeDisplayed(
-                snapshotId,
-                filters,
-                articles.value.map((article) => article.id),
-                generation,
-            );
+            return acknowledgeSnapshot(snapshotId, filters, generation);
         },
         isCurrent: () => generation === contextGeneration,
         scrollTo: (options) => window.scrollTo(options),
@@ -419,6 +424,10 @@ async function refresh(): Promise<void> {
         contextLoading.value = false;
 
         return;
+    }
+
+    if (previousSnapshotId !== null && highlightSnapshotBoundary.commitSuccessfulRefresh(snapshotId, generation === contextGeneration)) {
+        articleHighlights.addSnapshotRange(previousSnapshotId, snapshotId);
     }
 
     if (generation === contextGeneration) {
@@ -468,6 +477,7 @@ async function toggleFullBody(): Promise<void> {
 }
 
 function openReader(article: Article): void {
+    articleHighlights.clear(article.id);
     readerArticle.value = article;
     markAsRead(article.id, article.feed.id);
 }
@@ -711,12 +721,16 @@ watch(loadMoreBtn, (btn) => {
                     <li
                         v-for="article in searchResults"
                         :key="article.id"
+                        :data-article-id="article.id"
+                        :ref="(element) => articleHighlights.track(article.id, element as Element | null)"
                         @click="openReader(article)"
                         :class="[
-                            'cursor-pointer rounded-xl border border-border bg-card shadow-sm transition hover:shadow-md',
+                            'relative cursor-pointer rounded-xl border border-border bg-card shadow-sm transition hover:shadow-md',
+                            articleHighlightPhase(article.id) === 'visible' ? 'article-highlight-visible' : articleHighlightPhase(article.id) === 'fading' ? 'article-highlight-fading' : '',
                             viewMode === 'grid' ? 'flex flex-col overflow-hidden' : 'flex gap-4 p-4',
                         ]"
                     >
+                        <span v-if="articleHighlightPhase(article.id)" class="article-highlight-badge" aria-hidden="true">{{ t('news.new_badge') }}</span>
                         <template v-if="viewMode !== 'compact'">
                             <img
                                 v-if="article.thumbnail_url"
@@ -863,12 +877,15 @@ watch(loadMoreBtn, (btn) => {
                             v-for="article in group.items"
                             :key="article.id"
                             :data-article-id="article.id"
+                            :ref="(element) => articleHighlights.track(article.id, element as Element | null)"
                             @click="openReader(article)"
                             :class="[
-                                'cursor-pointer rounded-xl border border-border bg-card shadow-sm transition hover:shadow-md',
+                                'relative cursor-pointer rounded-xl border border-border bg-card shadow-sm transition hover:shadow-md',
+                                articleHighlightPhase(article.id) === 'visible' ? 'article-highlight-visible' : articleHighlightPhase(article.id) === 'fading' ? 'article-highlight-fading' : '',
                                 viewMode === 'grid' ? 'flex flex-col overflow-hidden' : 'flex gap-4 p-4',
                             ]"
                         >
+                            <span v-if="articleHighlightPhase(article.id)" class="article-highlight-badge" aria-hidden="true">{{ t('news.new_badge') }}</span>
                             <!-- Thumbnail or placeholder — hidden in compact mode -->
                             <template v-if="viewMode !== 'compact'">
                                 <img
@@ -1240,3 +1257,41 @@ watch(loadMoreBtn, (btn) => {
         <ReturnToTop />
     </AppLayout>
 </template>
+
+<style>
+.article-highlight-visible {
+    outline: 2px solid color-mix(in srgb, var(--primary) 78%, transparent);
+    background-color: color-mix(in srgb, var(--primary) 12%, var(--card));
+    box-shadow: 0 0 24px color-mix(in srgb, var(--primary) 30%, transparent);
+}
+
+.article-highlight-fading {
+    outline: 2px solid transparent;
+    background-color: var(--card);
+    box-shadow: 0 0 0 transparent;
+    transition: outline-color 5s ease-out, background-color 5s ease-out, box-shadow 5s ease-out;
+}
+
+.article-highlight-badge {
+    position: absolute;
+    z-index: 1;
+    top: 0.5rem;
+    left: 0.5rem;
+    border-radius: 9999px;
+    background: var(--primary);
+    color: var(--primary-foreground);
+    padding: 0.2rem 0.45rem;
+    font-size: 0.625rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    line-height: 1;
+    transition: opacity 5s ease-out;
+}
+
+.article-highlight-fading .article-highlight-badge { opacity: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+    .article-highlight-fading,
+    .article-highlight-badge { transition: none; }
+}
+</style>

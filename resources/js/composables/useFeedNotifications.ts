@@ -38,6 +38,11 @@ export function useFeedNotifications() {
         syncState();
     }
 
+    async function reconcileAfterMarkAll(filters: FeedUpdateFilters = {}): Promise<void> {
+        await tracker.reconcileAfterMarkAll(filters);
+        syncState();
+    }
+
     async function acknowledgeDisplayed(
         snapshotId: number,
         filters: FeedUpdateFilters,
@@ -45,6 +50,13 @@ export function useFeedNotifications() {
         generation: number,
     ): Promise<boolean> {
         const acknowledged = await tracker.acknowledgeDisplayed(snapshotId, filters, displayedIds, generation);
+        syncState();
+
+        return acknowledged;
+    }
+
+    async function acknowledgeSnapshot(snapshotId: number, filters: FeedUpdateFilters, generation: number): Promise<boolean> {
+        const acknowledged = await tracker.acknowledgeSnapshot(snapshotId, filters, generation);
         syncState();
 
         return acknowledged;
@@ -64,5 +76,5 @@ export function useFeedNotifications() {
         return initialized;
     }
 
-    return { newArticleCount, captureSnapshot, checkForUpdates, acknowledgeDisplayed, beginContext, initializeContext };
+    return { newArticleCount, captureSnapshot, checkForUpdates, reconcileAfterMarkAll, acknowledgeDisplayed, acknowledgeSnapshot, beginContext, initializeContext };
 }
